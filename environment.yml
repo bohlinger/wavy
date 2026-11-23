@@ -35,6 +35,7 @@ dependencies:
   - dill
   - geopandas
   - pip
+  - x3d
   - pip:
     - click
     - pyGAM>=0.9
