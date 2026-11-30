@@ -177,3 +177,48 @@ The copernicuse marine toolbox has to possibility to subset data to enable a lig
 .. code-block:: bash
 
    $ wavyDownload --sd 20250309 --ed 20250315 --nID cmems_L3_NRT_subset --name all --mn_ln 35 --mx_ln 45 --mn_lt -25 --mx_lt -5
+
+
+The collector for downloading subsets has to be chosen for the nID (here: cmems_L3_NRT_subset) in the config file to make this command line work. This could look like:
+
+.. code-block:: yaml
+
+   cmems_L3_NRT_subset:
+    name:
+        s3a: s3a
+        s3b: s3b
+        c2: c2
+        j3: j3
+        h2b: h2b
+        al: al
+        cfo: cfo
+        s6a: s6a
+        swon: swon
+    download:
+        copernicus:
+            dataset_id: cmems_obs-wave_glo_phy-swh_nrt_name-l3_PT1S
+            dataset_version: '202211'
+            trgt_tmplt:
+            path_date_incr_unit: 'm'
+            path_date_incr: 1
+            strsub: ["name"]
+            server: "nrt.cmems-du.eu"
+            time_incr: 'h'
+    wavy_input:
+        src_tmplt:
+        fl_tmplt:
+        strsub: ["name"]
+        path_date_incr_unit: 'm'
+        path_date_incr: 1
+    reader: read_local_ncfiles
+    collector: get_remote_files_copernicusmarine_subset
+    vardef:
+        Hs: VAVH
+        U: WIND_SPEED
+    coords:
+    misc:
+        processing_level:
+        provider:
+        obs_type:
+
+The dataset version, i.e. the entry - dataset_version: '202211' -, in the config file is as of now fixed by the copernicus marine toolbox.
