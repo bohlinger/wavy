@@ -46,7 +46,8 @@ dependencies = [
   "requests",
   "aiohttp",
   "dill",
-  "geopandas"
+  "geopandas",
+  "x3d"
   ]
 
 [project.scripts]
