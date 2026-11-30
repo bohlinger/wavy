@@ -35,10 +35,10 @@ dependencies:
   - dill
   - geopandas
   - pip
-  - x3d
   - pip:
     - click
     - pyGAM>=0.9
+    - x3d
 
 #  - sphinx-autoapi
 #  - sphinx_rtd_theme

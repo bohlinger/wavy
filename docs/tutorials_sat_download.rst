@@ -169,5 +169,11 @@ With ftp, parallel python can be used with a keyword specifying the number of pr
 
    >>> sco.download(nproc=4, path=path)
 
-Download using without preparing config files
-=============================================
+Download subsets utilizing the copernicus marine toolbox kwargs
+===============================================================
+
+The copernicuse marine toolbox has to possibility to subset data to enable a lighter download. Here is an example with a lon/lat box with min (mn) and max (mx) extents.
+
+.. code-block:: bash
+
+   $ wavyDownload --sd 20250309 --ed 20250315 --nID cmems_L3_NRT_subset --name all --mn_ln 35 --mx_ln 45 --mn_lt -25 --mx_lt -5
