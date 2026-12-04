@@ -8,6 +8,32 @@ logger = logging.getLogger(__name__)
 import dotenv
 import xdg
 
+_config_file_overrides = {}
+_config_dir_override = None
+
+
+def set_config_file(name, path):
+    """
+    Override the resolved path for a named config file.
+
+    Example:
+        wavy.wconfig.set_config_file("satellite_cfg.yaml", "/path/to/satellite_cfg.yaml")
+    """
+    _config_file_overrides[name] = os.path.abspath(os.path.expanduser(str(path)))
+
+
+def set_config_dir(path):
+    """Override the base config directory used by ``load_or_default``."""
+    global _config_dir_override
+    _config_dir_override = os.path.abspath(os.path.expanduser(str(path)))
+
+
+def clear_config_overrides():
+    """Remove all programmatic config overrides."""
+    _config_file_overrides.clear()
+    global _config_dir_override
+    _config_dir_override = None
+
 
 def __get_confdir__():
     """
@@ -46,7 +72,18 @@ def load_or_default(name):
     """
     logging.debug("attempting to load: %s.." % name)
 
-    confdir = __get_confdir__()
+    override_file = _config_file_overrides.get(name)
+    if override_file is not None:
+        if not os.path.exists(override_file):
+            raise FileNotFoundError(
+                f"Programmatic config override for {name!r} does not exist: {override_file}"
+            )
+        with open(override_file, "r", encoding="utf-8") as s:
+            return yaml.safe_load(s)
+
+    confdir = (
+        _config_dir_override if _config_dir_override is not None else __get_confdir__()
+    )
 
     try:
         if confdir is not None:
