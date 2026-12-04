@@ -25,6 +25,7 @@ import logging
 # own imports
 from wavy.ncmod import ncdumpMeta
 from wavy.ncmod import get_filevarname
+from wavy.ncmod import is_metadata_source
 from wavy.ncmod import build_xr_ds_from_dict
 from wavy.utils import make_pathtofile, get_pathtofile
 from wavy.utils import finditem, make_subdict
@@ -403,11 +404,8 @@ class insitu_class(qls, fc):
         try:
             self.pathlst = self.list_input_files(**kwargs)
 
-            # only possible if netcdf
-            if (
-                self._return_extension(self.pathlst[0]) == ".nc"
-                or self._return_extension(self.pathlst[0]) == ".ncml"
-            ):
+            # metadata is available for every supported source type
+            if is_metadata_source(self.pathlst[0]):
                 self.meta = ncdumpMeta(self.pathlst[0])
             else:
                 self.meta = None

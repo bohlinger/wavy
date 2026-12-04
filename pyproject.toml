@@ -31,6 +31,8 @@ dependencies = [
   "joblib>=1.4",
   "pandas>=2.2",
   "xarray>=2024",
+  "zarr>=3",
+  "h5netcdf>=1.3",
   "pyresample>=1.30",
   "geojson>=2.5",
   "Cartopy>=0.20",
@@ -46,8 +48,7 @@ dependencies = [
   "requests",
   "aiohttp",
   "dill",
-  "geopandas",
-  "x3d"
+  "geopandas"
   ]
 
 [project.scripts]
@@ -84,6 +85,12 @@ include-package-data = true
 [project.optional-dependencies]
 dev = [
     "black",
+]
+# Optional reader for x3d+ store URLs. The backend is not on PyPI (the PyPI
+# "x3d" package is a different project), so it is installed from a pinned git
+# commit and needs a Rust toolchain to build.
+x3d = [
+    "x3d @ git+https://github.com/gauteh/x3d@a7987f2e2ce8c182465586466d923cad8b6646f6",
 ]
 
 [tool.black]

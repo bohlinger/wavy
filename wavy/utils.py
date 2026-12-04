@@ -3,7 +3,6 @@ utility fcts for the verification
 """
 
 import numpy as np
-import netCDF4
 import xarray as xr
 from datetime import datetime, timedelta
 from dateutil.relativedelta import relativedelta
@@ -544,6 +543,30 @@ def make_subdict(strsublst, class_object=None, class_object_dict=None):
     return subdict
 
 
+_SINGLE_SOURCE_PREFIXES = (
+    "x3d+",
+    "s3://",
+    "gs://",
+    "http://",
+    "https://",
+    "memory://",
+)
+_STORE_SUFFIXES = (".zarr",)
+
+
+def is_single_source(path):
+    """
+    Return True when a path denotes one remote or store source.
+
+    Such a source is opened as a whole. It must not be treated as a directory
+    of files or combined with a glob.
+    """
+    fstr = str(path).replace("\\", "")
+    if fstr.startswith(_SINGLE_SOURCE_PREFIXES):
+        return True
+    return fstr.rstrip("/").lower().endswith(_STORE_SUFFIXES)
+
+
 def get_pathtofile(pathlst, strsublst, subdict, date):
     """
     Finds and returns path of file given templates and keywords and date.
@@ -565,19 +588,14 @@ def get_pathtofile(pathlst, strsublst, subdict, date):
         for strsub in strsublst:
             pathtofile = pathtofile.replace(strsub, subdict[strsub])
             # pathtofile = pathtofile.replace(strsub,kwargs[strsub])
-        # check if thredds and if accessible using netCDF4a
-        if "thredds" in pathtofile and pathtofile[-3::] == ".nc":
-            # check if available
-            try:
-                nc = netCDF4.Dataset(pathtofile)
-                nc.close()
-                switch = True
-            except Exception as e:
-                print(e)
-                print(pathtofile, "not accessible")
-        else:
-            if os.path.isfile(pathtofile) is not False:
-                switch = True
+        # Remote URLs and Zarr stores are one source; plain files are
+        # checked on disk. Import here to avoid a circular import.
+        if is_single_source(pathtofile):
+            from wavy.ncmod import check_if_ncfile_accessible
+
+            switch = check_if_ncfile_accessible(pathtofile)
+        elif os.path.isfile(pathtofile):
+            switch = True
         if switch is False:
             print(pathtofile, "does not exist!")
             i += 1

@@ -19,7 +19,6 @@ import xarray as xr
 import numpy as np
 from datetime import datetime
 import os
-from pathlib import Path
 import sys
 from copy import deepcopy
 from functools import lru_cache
@@ -36,6 +35,7 @@ import xml.etree.ElementTree as ET
 from wavy.wconfig import load_or_default
 from wavy.utils import find_included_times, finditem
 from wavy.utils import flatten
+from wavy.utils import is_single_source
 
 # read yaml config files:
 insitu_dict = load_or_default("insitu_cfg.yaml")
@@ -50,27 +50,126 @@ definition of some global functions
 # ---------------------------------------------------------------------#
 
 
+_X3D_PREFIX = "x3d+"
+_X3D_INSTALL_HINT = (
+    "The x3d backend is required to read 'x3d+' sources. "
+    'Install it with `pip install "wavyopen[x3d]"` or '
+    '`pip install "x3d @ git+https://github.com/gauteh/x3d"`. '
+    "Its Rust core is built with maturin, so a Rust toolchain is needed "
+    "(see docs/installation.rst). "
+    "The PyPI package named 'x3d' is a different project; do not install it "
+    "for this reader."
+)
+_ZARR_SUFFIX = ".zarr"
+_HDF5_SUFFIXES = (".h5", ".hdf5", ".he5", ".hdf")
+_METADATA_SUFFIXES = (".nc", ".nc4", ".cdf", ".ncml") + _HDF5_SUFFIXES
+_NCML_NAMESPACE = {"ncml": "http://www.unidata.ucar.edu/namespaces/netcdf/ncml-2.2"}
+
+
+def open_any(path, *, decode_cf=True, create_default_indexes=True, **kwargs):
+    """
+    Open a supported source as an xarray dataset.
+
+    Metadata callers pass ``decode_cf=False`` and
+    ``create_default_indexes=False`` to keep raw attributes and avoid reading
+    coordinate axes. Data callers keep the defaults so time selection works.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Local path, OPeNDAP URL, ``x3d+`` URL, Zarr store, or netCDF-4 HDF5.
+    decode_cf : bool
+        Whether xarray applies CF decoding.
+    create_default_indexes : bool
+        Whether xarray builds indexes for dimension coordinates.
+
+    Returns
+    -------
+    xarray.Dataset
+        The caller owns the dataset and must close it.
+    """
+    fstr = str(path).replace("\\", "")
+    lower = fstr.rstrip("/").lower()
+    open_kwargs = {
+        "decode_cf": decode_cf,
+        "create_default_indexes": create_default_indexes,
+        **kwargs,
+    }
+    if lower.startswith(_X3D_PREFIX):
+        if "x3d" not in xr.backends.list_engines():
+            raise ImportError(_X3D_INSTALL_HINT)
+        return xr.open_dataset(fstr, engine="x3d", **open_kwargs)
+    if lower.endswith(_ZARR_SUFFIX) or lower.startswith("memory://"):
+        # consolidated=None accepts stores with and without consolidated metadata.
+        return xr.open_dataset(fstr, engine="zarr", consolidated=None, **open_kwargs)
+    if lower.endswith(_HDF5_SUFFIXES):
+        try:
+            import h5netcdf  # noqa: F401
+        except ImportError:
+            return xr.open_dataset(fstr, engine="netcdf4", **open_kwargs)
+        return xr.open_dataset(fstr, engine="h5netcdf", **open_kwargs)
+    if lower.endswith(".ncml"):
+        raise ValueError(".ncml files are resolved by ncdumpMeta, not open_any")
+    return xr.open_dataset(fstr, engine="netcdf4", **open_kwargs)
+
+
+def is_metadata_source(path):
+    """
+    Return True when ``path`` is a source type that ``ncdumpMeta`` can read.
+    """
+    fstr = str(path).replace("\\", "").rstrip("/")
+    if is_single_source(fstr):
+        return True
+    return fstr.lower().endswith(_METADATA_SUFFIXES)
+
+
+def _ncml_locations(pathtofile):
+    """
+    Return the netCDF locations referenced by an NCML catalog.
+    """
+    tree = ET.parse(pathtofile)
+    root = tree.getroot()
+    return [
+        element.attrib["location"]
+        for element in root.findall(".//ncml:netcdf", _NCML_NAMESPACE)
+    ]
+
+
 def check_if_ncfile_accessible(fstr, **kwargs):
+    """
+    Probe whether a source can be opened, without keeping it open.
+
+    Local files are checked on disk. Remote URLs, Zarr stores, HDF5 files, and
+    NCML catalogs are opened through the metadata dispatcher.
+
+    Returns
+    -------
+    bool
+        True when the source is reachable and readable.
+    """
     # remove escape character because xarray handles white spaces
     # but cannot handle escape characters (apparently)
     logger = logging.getLogger(__name__)
     log_level = str(kwargs.get("logging", "WARNING").upper())
     logger.setLevel(getattr(logging, log_level, logging.WARNING))
 
-    fstr_repl = fstr.replace("\\", "")
-    fstr_path = Path(fstr_repl)
-    fstr_ext = fstr_path.suffix
+    fstr_repl = str(fstr).replace("\\", "")
     try:
-        if fstr_ext == ".nc":
-            xr.open_dataset(fstr_repl, engine="netcdf4")
+        if fstr_repl.rstrip("/").lower().endswith(".ncml"):
+            nc_paths = _ncml_locations(fstr_repl)
+            if not nc_paths:
+                return False
+            with open_any(nc_paths[0], decode_cf=False, create_default_indexes=False):
+                pass
             return True
-        elif fstr_ext == ".ncml":
-            tree = ET.parse(fstr_repl)
+        if is_single_source(fstr_repl) or is_metadata_source(fstr_repl):
+            with open_any(fstr_repl, decode_cf=False, create_default_indexes=False):
+                pass
             return True
-
-    except (OSError, FileNotFoundError) as e:
-        logger.warning("Desired file not accessible")
-        logger.warning(e)
+        return os.path.isfile(fstr_repl)
+    except Exception as e:  # noqa: BLE001 - any backend failure means not accessible
+        logger.warning("Desired source not accessible: %s", fstr_repl)
+        logger.warning("%s", e)
         return False
 
 
@@ -763,40 +862,35 @@ def ncdump(nc_fid, verb=True):
 @lru_cache(maxsize=32)
 def ncdumpMeta(pathtofile):
     """
-    Returns dict of netcdf-file content
-    Input: str pointing to netcdf-file
-    Output: dict of attributes
+    Return a dictionary of variable and global attributes.
+
+    The source is opened through :func:`open_any`, so local netCDF, OPeNDAP,
+    Zarr, netCDF-4 HDF5, and x3d stores all return the same structure. NCML
+    catalogs are resolved to their first referenced file.
+
+    Parameters
+    ----------
+    pathtofile : str or os.PathLike
+        Path or URL of the source.
+
+    Returns
+    -------
+    dict
+        ``{variable: {attribute: value}, "global": {attribute: value}}``.
     """
-    # remove escape character because netCDF4 handles white spaces
+    # remove escape character because xarray handles white spaces
     # but cannot handle escape characters (apparently)
-    pathtofile = pathtofile.replace("\\", "")
-    # If pathtofile is ncml, read first nc file in ncml
-    p = Path(pathtofile)
-    ext = p.suffix
-    if ext == ".ncml":
-        # Parse ncml file contents
-        tree = ET.parse(p)
-        root = tree.getroot()
-        namespace = {"ncml": "http://www.unidata.ucar.edu/namespaces/netcdf/ncml-2.2"}
-        nc_elements = root.findall(".//ncml:netcdf", namespace)
-        nc_paths = [e.attrib["location"] for e in nc_elements]
-        nc = netCDF4.Dataset(nc_paths[0], mode="r")
+    pathtofile = str(pathtofile).replace("\\", "")
+    if pathtofile.rstrip("/").lower().endswith(".ncml"):
+        nc_paths = _ncml_locations(pathtofile)
+        if not nc_paths:
+            raise ValueError(f"No netcdf location found in {pathtofile}")
+        source = nc_paths[0]
     else:
-        # init netCDF4 instance
-        nc = netCDF4.Dataset(pathtofile, mode="r")
-    # init empty dict
-    ncdict = {}
-    # retrieve variable attributes
-    for var in nc.variables:
-        ncattrs = nc.variables[var].ncattrs()
-        ncdict[var] = {}
-        for ncattr in ncattrs:
-            ncdict[var][ncattr] = nc.variables[var].getncattr(ncattr)
-    # retrieve global attributes
-    ncdict["global"] = {}
-    nc_attrs = nc.ncattrs()
-    for nc_attr in nc_attrs:
-        ncdict["global"][nc_attr] = nc.getncattr(nc_attr)
+        source = pathtofile
+    with open_any(source, decode_cf=False, create_default_indexes=False) as ds:
+        ncdict = {var: dict(variable.attrs) for var, variable in ds.variables.items()}
+        ncdict["global"] = dict(ds.attrs)
     return ncdict
 
 

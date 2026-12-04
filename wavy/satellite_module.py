@@ -38,6 +38,7 @@ from wavy.utils import make_pathtofile, make_subdict
 from wavy.utils import finditem, haversineA
 from wavy.utils import flatten
 from wavy.utils import date_dispatcher
+from wavy.utils import is_single_source
 from wavy.utils import convert_meteorologic_oceanographic
 
 from wavy.model_module import read_model_nc_output_lru
@@ -208,6 +209,16 @@ class satellite_class(qls, fc):
             filelst = [wavy_path]
         elif path is None:
             logger.debug("path is None -> checking config file")
+            path_template = self.cfg.wavy_input.get("src_tmplt")
+            strsublst = self.cfg.wavy_input.get("strsub")
+            subdict = make_subdict(strsublst, class_object_dict=dict_for_sub)
+            # A remote URL or a store is one source. Resolve it directly
+            # instead of scanning a dated directory tree.
+            if path_template is not None:
+                source = make_pathtofile(path_template, strsublst, subdict)
+                source = tmpdate.strftime(source)
+                if is_single_source(source):
+                    return [source]
             while tmpdate <= date_dispatcher(
                 self.ed,
                 self.cfg.wavy_input["path_date_incr_unit"],
@@ -215,9 +226,6 @@ class satellite_class(qls, fc):
             ):
                 try:
                     # create local path for each time
-                    path_template = self.cfg.wavy_input.get("src_tmplt")
-                    strsublst = self.cfg.wavy_input.get("strsub")
-                    subdict = make_subdict(strsublst, class_object_dict=dict_for_sub)
                     path = make_pathtofile(path_template, strsublst, subdict)
                     path = tmpdate.strftime(path)
                     if os.path.isdir(path):

@@ -111,6 +111,61 @@ def read_local_ncfiles(**kwargs):
     return ds_new
 
 
+def read_x3d_cmems_L3_NRT(**kwargs):
+    """
+    Read the CMEMS L3 NRT altimeter along-track series from an x3d store.
+
+    The store is one 1-D series on time, so a single ``x3d+`` URL is opened
+    directly. The store is already ordered by time; sorting it would read and
+    reorder the whole track axis. Data is loaded before the source is closed,
+    so the returned dataset does not depend on the open store.
+    """
+    pathlst = kwargs.get("pathlst")
+    sd = kwargs.get("sd")
+    ed = kwargs.get("ed")
+    twin = kwargs.get("twin")
+    varalias = kwargs.get("varalias")
+    if isinstance(varalias, str):
+        varalias = [varalias]
+    nID = kwargs.get("nID")
+    # get meta data
+    ncmeta = ncdumpMeta(pathlst[0])
+    # varnames
+    varname_list = [
+        get_filevarname(v, variable_info, satellite_dict[nID], ncmeta) for v in varalias
+    ]
+    lonsname = get_filevarname("lons", variable_info, satellite_dict[nID], ncmeta)
+    latsname = get_filevarname("lats", variable_info, satellite_dict[nID], ncmeta)
+    timename = get_filevarname("time", variable_info, satellite_dict[nID], ncmeta)
+    # adjust start and end
+    sd = sd - timedelta(minutes=twin)
+    ed = ed + timedelta(minutes=twin)
+
+    # retrieve sliced data
+    with xr.open_dataset(pathlst[0]) as ds:
+        ds_sliced = ds.sel({timename: slice(sd, ed)})
+        var_sliced = ds_sliced[varname_list + [lonsname, latsname]]
+
+        # build xr dataset with time as only dim/coords
+        varnames = {
+            **{varalias[i]: varname_list[i] for i in range(len(varalias))},
+            "lons": lonsname,
+            "lats": latsname,
+            "time": timename,
+        }
+        var = (
+            *tuple(var_sliced[v] for v in varname_list),
+            var_sliced[lonsname],
+            var_sliced[latsname],
+            var_sliced[timename],
+        )
+
+        ds_new = build_xr_ds_multivar(var, varnames, varalias)
+        ds_new = ds_new.load()
+
+    return ds_new
+
+
 def read_remote_ncfiles_aggregated(**kwargs):
     """
     Wrapping function to read remote opendap satellite netcdf files
@@ -277,48 +332,3 @@ def read_local_ncfiles_swim(**kwargs):
     # delete varalias key from dict
     vardict.pop(varalias)
     return vardict
-
-def read_x3d_cmems_L3_NRT(**kwargs):
-    pathlst = [kwargs.get("pathlst")]
-    sd = kwargs.get("sd")
-    ed = kwargs.get("ed")
-    twin = kwargs.get("twin")
-    varalias = kwargs.get("varalias")
-    if isinstance(varalias, str):
-        varalias = [varalias]
-    nID = kwargs.get("nID")
-    # varnames
-    varname_list = [satellite_dict[nID]["vardef"][v]
-                    for v in varalias]
-    lonsname = satellite_dict[nID]["vardef"]["lons"]
-    latsname = satellite_dict[nID]["vardef"]["lats"]
-    timename = satellite_dict[nID]["vardef"]["time"]
-    # adjust start and end
-    sd = sd - timedelta(minutes=twin)
-    ed = ed + timedelta(minutes=twin)
-
-    # retrieve sliced data
-    ds = xr.open_dataset(pathlst[0])
-
-    ds_sort = ds.sortby(timename)
-    ds_sliced = ds_sort.sel(time=slice(sd, ed))
-    var_sliced = ds_sliced[varname_list + [lonsname, latsname]]
-
-    # build xr dataset with time as only dim/coords
-    varnames = {
-        **{varalias[i]: varname_list[i] for i in range(len(varalias))},
-        "lons": lonsname,
-        "lats": latsname,
-        "time": timename,
-    }
-    var = (
-        *tuple(var_sliced[v] for v in varname_list),
-        var_sliced[lonsname],
-        var_sliced[latsname],
-        var_sliced[timename],
-    )
-
-    ds_new = build_xr_ds_multivar(var, varnames, varalias)
-
-    return ds_new
-
